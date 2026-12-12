@@ -5,7 +5,7 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="theme-color" content="#0b0e13">
-    <title>PLAYHQ | Gaming Café Manager</title>
+    <title>PLAYHQ | Gaming Cafe Manager</title>
     <link rel="stylesheet" href="style.css">
     <script src="script.js" defer></script>
 </head>
@@ -15,8 +15,8 @@
         <div class="brand">
             <div class="logo">P</div>
             <div>
-                <h2 id="brandName">PLAY<span>HQ</span></h2>
-                <small>GAMING CAFÉ MANAGER</small>
+                <h2 id="brandName">PLAYHQ</h2>
+                <small>GAMING CAFE MANAGER</small>
             </div>
         </div>
 
@@ -45,14 +45,14 @@
 
         <div class="sidebar-bottom">
             <div class="online">
-                <span class="dot"></span> System operational
+                <span class="dot"></span>
+                System operational
             </div>
-            <small>PLAYHQ · Version 1.0</small>
+            <small>PLAYHQ · Version 2.0</small>
         </div>
     </aside>
 
     <main class="main">
-
         <header class="topbar">
             <div>
                 <div class="eyebrow">MANAGEMENT CONSOLE</div>
@@ -64,6 +64,7 @@
                     <strong id="clockTime"></strong>
                     <small id="clockDate"></small>
                 </div>
+
                 <button class="primary" data-action="new">
                     + New booking
                 </button>
@@ -73,19 +74,21 @@
         <div id="app"></div>
 
         <footer>
-            PLAYHQ &copy; 2026 · Built for better gaming experiences.
+            PLAYHQ &copy; 2026 · Gaming Cafe Management System
         </footer>
-
     </main>
 
     <dialog id="modal">
         <div class="modal-header">
             <h2 id="modalTitle">New booking</h2>
-            <button class="close" id="closeModal" type="button">×</button>
+            <button type="button" class="close" id="closeModal">
+                ×
+            </button>
         </div>
 
         <form id="modalForm">
             <div id="modalBody"></div>
+
             <div class="modal-footer">
                 <button type="button" class="secondary" id="cancelModal">
                     Cancel
