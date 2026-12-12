@@ -1,12 +1,13 @@
 
-// ========================================
-// PLAYHQ - GAMING CAFE MANAGEMENT SYSTEM
-// ========================================
+// =============================================
+// PLAYHQ V2 — GAMING CAFE MANAGEMENT SYSTEM
+// Manual timings | No advance | Per-player PS
+// =============================================
 
 const $ = id => document.getElementById(id);
-const STORAGE_KEY = "playhq_v1";
 const MINUTE = 60000;
 const HOUR = 3600000;
+const STORAGE_KEY = "playhq_v1";
 
 const stations = [
     { id: "P1", name: "Pool Table 01", type: "pool" },
@@ -21,7 +22,7 @@ const defaults = {
     settings: {
         name: "PLAYHQ",
         poolRate: 200,
-        psRate: 150
+        psRate: 100
     },
     sessions: [],
     maintenance: []
@@ -36,17 +37,20 @@ try {
     db = structuredClone(defaults);
 }
 
+db.settings.psRate = 100;
+
 let currentPage = "dashboard";
 let reportPeriod = "week";
 let customFrom = "";
 let customTo = "";
-let modalHandler = null;
+let modalHandler;
 let toastTimer;
+
 const alerted = new Set();
 
-// ========================================
+// =============================================
 // UTILITIES
-// ========================================
+// =============================================
 
 const money = n => new Intl.NumberFormat("en-IN", {
     style: "currency",
@@ -70,77 +74,107 @@ const esc = value => String(value ?? "").replace(
 const uid = () => Date.now().toString(36)
     + Math.random().toString(36).slice(2, 8);
 
-const getStation = id => stations.find(s => s.id === id);
-const getSession = id => db.sessions.find(s => s.id === id);
+const getStation = id =>
+    stations.find(s => s.id === id);
+
+const getSession = id =>
+    db.sessions.find(s => s.id === id);
 
 const stationRate = station =>
     station.type === "pool"
         ? db.settings.poolRate
-        : db.settings.psRate;
+        : 100;
 
-const dateKey = value => {
-    const d = new Date(value);
-    return [
-        d.getFullYear(),
-        String(d.getMonth() + 1).padStart(2, "0"),
-        String(d.getDate()).padStart(2, "0")
-    ].join("-");
-};
+const rateLabel = station =>
+    station.type === "pool"
+        ? `${money(stationRate(station))}/hr per table`
+        : "₹100/hr per player";
 
-const dateTimeInput = value => {
+const pad = n => String(n).padStart(2, "0");
+
+function dateKey(value) {
     const d = new Date(value);
+
+    return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}`;
+}
+
+function dateTimeInput(value, seconds = false) {
+    const d = new Date(value);
+
     return dateKey(d) + "T"
-        + String(d.getHours()).padStart(2, "0") + ":"
-        + String(d.getMinutes()).padStart(2, "0");
-};
+        + pad(d.getHours()) + ":"
+        + pad(d.getMinutes())
+        + (seconds ? ":" + pad(d.getSeconds()) : "");
+}
 
-const formatDate = value =>
-    new Date(value).toLocaleString("en-IN", {
+function formatDate(value) {
+    return new Date(value).toLocaleString("en-IN", {
         day: "2-digit",
         month: "short",
+        year: "numeric",
         hour: "2-digit",
-        minute: "2-digit"
+        minute: "2-digit",
+        hour12: true
     });
+}
 
-const durationText = ms => {
-    const seconds = Math.floor(Math.max(0, ms) / 1000);
+function durationText(ms) {
+    const sec = Math.floor(Math.max(0, ms) / 1000);
 
     return [
-        Math.floor(seconds / 3600),
-        Math.floor(seconds / 60) % 60,
-        seconds % 60
-    ].map(n => String(n).padStart(2, "0")).join(":");
-};
+        Math.floor(sec / 3600),
+        Math.floor(sec / 60) % 60,
+        sec % 60
+    ].map(pad).join(":");
+}
 
-const activeSession = stationId =>
-    db.sessions.find(s =>
-        s.station === stationId && s.status === "active"
+function minutesText(minutes) {
+    return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+
+function plannedEnd(s) {
+    return s.duration
+        ? s.start + s.duration * MINUTE
+        : Infinity;
+}
+
+function activeSession(stationId) {
+    return db.sessions.find(s =>
+        s.station === stationId &&
+        s.status === "active"
     );
+}
 
-const pendingReservations = stationId =>
-    db.sessions.filter(s =>
-        s.station === stationId && s.status === "reserved"
-    ).sort((a, b) => a.start - b.start);
+function reservations(stationId) {
+    return db.sessions.filter(s =>
+        s.station === stationId &&
+        s.status === "reserved"
+    ).sort((a,b) => a.start - b.start);
+}
 
-const paidAmount = s => round(
-    s.payments.reduce((total, p) => total + p.amount, 0)
-);
+function paidAmount(s) {
+    return round((s.payments || []).reduce(
+        (sum,p) => sum + p.amount, 0
+    ));
+}
 
-const extrasTotal = s => round(
-    s.extras.reduce((total, item) =>
-        total + item.price * item.qty, 0)
-);
+function extrasTotal(s) {
+    return round((s.extras || []).reduce(
+        (sum,item) => sum + item.price * item.qty, 0
+    ));
+}
 
-const dueAmount = s =>
-    s.status === "completed"
+function dueAmount(s) {
+    return s.status === "completed"
         ? Math.max(0, round(s.total - paidAmount(s)))
         : 0;
+}
 
 function save() {
     try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(db));
     } catch {
-        alert("Storage failed. Your latest changes may not survive a refresh.");
+        alert("Unable to save records. Download a backup.");
     }
 }
 
@@ -149,13 +183,14 @@ function notify(message) {
     $("toast").classList.add("show");
 
     clearTimeout(toastTimer);
+
     toastTimer = setTimeout(() => {
         $("toast").classList.remove("show");
-    }, 3500);
+    }, 4000);
 }
 
 function badge(status) {
-    return `<span class="status ${status}">
+    return `<span class="status ${esc(status)}">
         ${esc(status)}
     </span>`;
 }
@@ -172,9 +207,12 @@ function metric(label, value, caption, green = false) {
 }
 
 function button(text, action, id = "", css = "mini") {
-    return `<button class="${css}"
+    return `<button type="button"
+        class="${css}"
         data-action="${action}"
-        data-id="${esc(id)}">${esc(text)}</button>`;
+        data-id="${esc(id)}">
+        ${esc(text)}
+    </button>`;
 }
 
 function paymentOptions() {
@@ -184,11 +222,11 @@ function paymentOptions() {
         <option value="Card">Card</option>`;
 }
 
-function addPayment(session, amount, method) {
+function addPayment(s, amount, method) {
     amount = round(amount);
 
     if (amount !== 0) {
-        session.payments.push({
+        s.payments.push({
             amount,
             method,
             date: Date.now()
@@ -196,15 +234,44 @@ function addPayment(session, amount, method) {
     }
 }
 
-// ========================================
-// DATE AND REVENUE CALCULATIONS
-// ========================================
+// =============================================
+// AUTOMATIC BILLING
+// =============================================
+
+function estimateBill(s, end = Date.now()) {
+
+    const minutes = Math.max(
+        1, Math.ceil((end - s.start) / MINUTE)
+    );
+
+    // The effective hourly rate already includes
+    // the number of players for PlayStation.
+
+    const gaming = round(
+        minutes / 60 * s.rate
+    );
+
+    const extras = extrasTotal(s);
+
+    return {
+        minutes,
+        gaming,
+        extras,
+        total: round(gaming + extras)
+    };
+}
+
+// =============================================
+// REVENUE
+// =============================================
 
 function periodRange(period) {
     const now = new Date();
 
     let from = new Date(
-        now.getFullYear(), now.getMonth(), now.getDate()
+        now.getFullYear(),
+        now.getMonth(),
+        now.getDate()
     );
 
     let to = new Date(from);
@@ -215,13 +282,18 @@ function periodRange(period) {
     }
 
     if (period === "month") {
-        from = new Date(now.getFullYear(), now.getMonth(), 1);
-        to = new Date(now.getFullYear(), now.getMonth() + 1, 1);
+        from = new Date(
+            now.getFullYear(), now.getMonth(), 1
+        );
+
+        to = new Date(
+            now.getFullYear(), now.getMonth()+1, 1
+        );
     }
 
     if (period === "year") {
         from = new Date(now.getFullYear(), 0, 1);
-        to = new Date(now.getFullYear() + 1, 0, 1);
+        to = new Date(now.getFullYear()+1, 0, 1);
     }
 
     if (period === "custom" && customFrom && customTo) {
@@ -235,7 +307,7 @@ function periodRange(period) {
 
 function paymentRecords() {
     return db.sessions.flatMap(s =>
-        s.payments.map(p => ({
+        (s.payments || []).map(p => ({
             ...p,
             station: s.station,
             type: getStation(s.station).type
@@ -244,191 +316,262 @@ function paymentRecords() {
 }
 
 function revenue(from, to, type = null) {
-    return round(paymentRecords()
-        .filter(p =>
-            p.date >= from &&
-            p.date < to &&
-            (!type || p.type === type)
-        )
-        .reduce((total, p) => total + p.amount, 0));
+    return round(paymentRecords().filter(p =>
+        p.date >= from &&
+        p.date < to &&
+        (!type || p.type === type)
+    ).reduce((sum,p) => sum + p.amount, 0));
 }
 
 function periodRevenue(period) {
     return revenue(...periodRange(period));
 }
 
-function totalOutstanding() {
+function outstanding() {
     return round(db.sessions.reduce(
-        (total, s) => total + dueAmount(s), 0
+        (sum,s) => sum + dueAmount(s), 0
     ));
 }
 
-// ========================================
+// =============================================
 // STATION GRAPHICS
-// ========================================
+// =============================================
 
 function stationArt(type) {
+
     if (type === "pool") {
         return `
-        <svg viewBox="0 0 180 110" aria-hidden="true">
-            <rect x="7" y="9" width="166" height="92"
-                rx="12" fill="#584331"/>
-            <rect x="17" y="19" width="146" height="72"
-                rx="5" fill="#20674e"/>
-            <rect x="22" y="24" width="136" height="62"
-                rx="2" fill="#278562"/>
-            ${[[18,20],[90,20],[162,20],[18,90],[90,90],[162,90]]
-                .map(([x,y]) => `
-                    <circle cx="${x}" cy="${y}"
-                        r="7" fill="#0b1511"/>
-                `).join("")}
-            <circle cx="53" cy="54" r="5" fill="#f4f5ee"/>
-            <circle cx="111" cy="54" r="5" fill="#efc452"/>
-            <circle cx="121" cy="48" r="5" fill="#e76b69"/>
-            <circle cx="121" cy="60" r="5" fill="#25282d"/>
-            <path d="M30 74L104 42"
-                stroke="#e2bb81" stroke-width="3"
-                stroke-linecap="round"/>
-        </svg>`;
+            <svg viewBox="0 0 180 110">
+                <rect x="7" y="9" width="166" height="92"
+                    rx="12" fill="#584331"/>
+                <rect x="17" y="19" width="146" height="72"
+                    rx="5" fill="#20674e"/>
+                <rect x="22" y="24" width="136" height="62"
+                    rx="2" fill="#278562"/>
+
+                ${[[18,20],[90,20],[162,20],
+                   [18,90],[90,90],[162,90]]
+                    .map(([x,y]) => `
+                        <circle cx="${x}" cy="${y}"
+                            r="7" fill="#0b1511"/>
+                    `).join("")}
+
+                <circle cx="53" cy="54" r="5" fill="white"/>
+                <circle cx="111" cy="54" r="5" fill="#efc452"/>
+                <circle cx="121" cy="48" r="5" fill="#e76b69"/>
+                <circle cx="121" cy="60" r="5" fill="#25282d"/>
+
+                <path d="M30 74L104 42"
+                    stroke="#e2bb81" stroke-width="3"
+                    stroke-linecap="round"/>
+            </svg>`;
     }
 
     return `
-        <svg viewBox="0 0 180 110" aria-hidden="true">
+        <svg viewBox="0 0 180 110">
             <rect x="20" y="6" width="140" height="74"
                 rx="6" fill="#303c4f"/>
+
             <rect x="26" y="12" width="128" height="62"
                 rx="3" fill="#172b50"/>
+
             <path d="M30 62L66 25L94 57L124 23L151 57"
-                stroke="#7da7ff" stroke-width="3"
-                fill="none" opacity=".8"/>
+                stroke="#7da7ff" stroke-width="3" fill="none"/>
+
             <rect x="85" y="80" width="10" height="11"
                 fill="#657288"/>
+
             <rect x="65" y="91" width="50" height="5"
                 rx="2" fill="#657288"/>
+
             <path d="M65 77C47 74 37 108 55 106
                 L76 94H104L125 106
                 C143 108 133 74 115 77Z"
                 fill="#c3ccda" stroke="#39485d"
                 stroke-width="2"/>
+
             <path d="M57 88H73M65 80V96"
                 stroke="#283446" stroke-width="4"/>
+
             <circle cx="117" cy="85" r="3" fill="#5e80c5"/>
             <circle cx="125" cy="92" r="3" fill="#5e80c5"/>
             <circle cx="109" cy="92" r="3" fill="#5e80c5"/>
         </svg>`;
 }
 
-// ========================================
+// =============================================
 // DASHBOARD
-// ========================================
+// =============================================
 
 function stationCard(station) {
+
     const active = activeSession(station.id);
-    const next = pendingReservations(station.id)[0];
+    const next = reservations(station.id)[0];
     const maintenance = db.maintenance.includes(station.id);
 
-    let status = maintenance ? "maintenance"
-        : active ? "occupied"
-        : next && next.start <= Date.now()
-            ? "reserved" : "available";
+    const status = maintenance
+        ? "maintenance"
+        : active
+            ? "occupied"
+            : next && next.start <= Date.now()
+                ? "reserved"
+                : "available";
 
-    let details = `<div class="station-customer">
-        ${next
-            ? "Next booking: " + esc(formatDate(next.start))
-            : "Ready for the next player"}
-    </div>`;
+    let details = `
+        <div class="station-customer">
+            ${next
+                ? "Next booking: " + formatDate(next.start)
+                : "Ready for the next player"}
+        </div>`;
 
     let controls = button(
-        "Start / Book session", "new", station.id, "primary"
+        "Start / Book session",
+        "new", station.id, "primary"
     );
 
     if (active) {
         details = `
             <div class="station-customer">
-                ${esc(active.name)} · ${esc(active.phone)}
+                ${esc(active.name)} · ${active.players} player(s)
             </div>
+
+            <small>${esc(active.phone)}</small>
+
             <div class="station-info">
                 <span class="timer" data-timer="${active.id}">
                     ${durationText(Date.now() - active.start)}
                 </span>
-                <small data-livebill="${active.id}">
+
+                <strong data-livebill="${active.id}">
                     ${money(estimateBill(active).total)}
-                </small>
+                </strong>
             </div>
-            <small data-remaining="${active.id}"></small>`;
+
+            <small>
+                Started: ${formatDate(active.start)}
+            </small>
+            <br>
+            <small>
+                Ends: ${active.duration
+                    ? formatDate(plannedEnd(active))
+                    : "Open-ended"}
+            </small>
+            <br>
+            <small data-remaining="${active.id}"></small>
+        `;
 
         controls = `
             <div class="actions">
                 ${button("+ Time", "extend", active.id)}
                 ${button("+ Snacks", "extras", active.id)}
             </div>
-            ${button("Checkout", "checkout", active.id, "primary")}`;
-    } else if (maintenance) {
-        details = `<div class="station-customer">
-            Temporarily unavailable
-        </div>`;
+
+            ${button("Checkout", "checkout", active.id, "primary")}
+        `;
+    }
+
+    else if (maintenance) {
+        details = `
+            <div class="station-customer">
+                Temporarily unavailable
+            </div>`;
 
         controls = button(
-            "Enable station", "maintenance", station.id, "secondary"
+            "Enable station", "maintenance",
+            station.id, "secondary"
         );
-    } else if (status === "reserved") {
+    }
+
+    else if (status === "reserved") {
         controls = button(
-            "Start reservation", "start", next.id, "primary"
+            "Start reservation", "start",
+            next.id, "primary"
         );
     }
 
     return `
         <article class="station ${status}">
+
             <div class="station-top">
                 <h3>${station.name}</h3>
                 ${badge(status)}
             </div>
-            <div class="station-art">${stationArt(station.type)}</div>
-            <div class="station-info">
-                <strong>${money(stationRate(station))}/hr</strong>
-                <small>${station.type === "pool" ? "POOL" : "CONSOLE"}</small>
+
+            <div class="station-art">
+                ${stationArt(station.type)}
             </div>
+
+            <div class="station-info">
+                <strong>${rateLabel(station)}</strong>
+            </div>
+
             ${details}
             ${controls}
+
         </article>`;
 }
 
 function dashboard() {
-    const active = db.sessions.filter(s => s.status === "active");
+
+    const active = db.sessions.filter(
+        s => s.status === "active"
+    );
+
     const today = dateKey(Date.now());
 
     const customersToday = new Set(
         db.sessions.filter(s =>
-            ["active", "completed"].includes(s.status) &&
+            ["active","completed"].includes(s.status) &&
             dateKey(s.start) === today
         ).map(s => s.phone)
     ).size;
 
     const upcoming = db.sessions.filter(
         s => s.status === "reserved"
-    ).sort((a,b) => a.start - b.start).slice(0, 5);
+    ).sort((a,b) => a.start-b.start).slice(0,5);
 
     return `
         <div class="hero">
             <div class="eyebrow">CONTROL CENTRE</div>
-            <h2>Good to have you back.</h2>
-            <p>Manage every game, every session and every rupee.</p>
+
+            <h2>Game on. Business sorted.</h2>
+
+            <p>
+                Manage every game, every session and every rupee.
+            </p>
         </div>
 
         <div class="metrics">
-            ${metric("Today's revenue",
-                money(periodRevenue("day")), "Net payments today", true)}
-            ${metric("Monthly revenue",
-                money(periodRevenue("month")), "Current calendar month")}
-            ${metric("Active sessions",
-                active.length + " / 6", "Live station occupancy")}
-            ${metric("Today's customers",
-                customersToday, "Unique customer phone numbers")}
+
+            ${metric(
+                "Today's revenue",
+                money(periodRevenue("day")),
+                "Payments collected today", true
+            )}
+
+            ${metric(
+                "Monthly revenue",
+                money(periodRevenue("month")),
+                "Current calendar month"
+            )}
+
+            ${metric(
+                "Active sessions",
+                active.length + " / 6",
+                "Live station occupancy"
+            )}
+
+            ${metric(
+                "Today's customers",
+                customersToday,
+                "Unique customer phone numbers"
+            )}
+
         </div>
 
         <div class="section-title">
             <h2>Pool tables</h2>
-            <small>3 stations</small>
+            <small>Fixed table pricing</small>
         </div>
 
         <div class="station-grid">
@@ -438,7 +581,7 @@ function dashboard() {
 
         <div class="section-title">
             <h2>PlayStation</h2>
-            <small>3 stations</small>
+            <small>₹100 per player/hour</small>
         </div>
 
         <div class="station-grid">
@@ -449,17 +592,20 @@ function dashboard() {
         <div class="panel">
             <h2>Upcoming reservations</h2>
             ${sessionTable(upcoming)}
-        </div>`;
+        </div>
+    `;
 }
 
-// ========================================
+// =============================================
 // MODAL SYSTEM
-// ========================================
+// =============================================
 
 function openModal(title, body, submit, handler) {
+
     $("modalTitle").textContent = title;
     $("modalBody").innerHTML = body;
     $("modalSubmit").textContent = submit;
+
     modalHandler = handler;
 
     if (!$("modal").open) {
@@ -467,7 +613,8 @@ function openModal(title, body, submit, handler) {
     }
 }
 
-$("modalForm").addEventListener("submit", e => {
+$("modalForm").onsubmit = e => {
+
     e.preventDefault();
 
     const data = Object.fromEntries(
@@ -478,45 +625,63 @@ $("modalForm").addEventListener("submit", e => {
         $("modal").close();
         render();
     }
-});
+};
 
 $("closeModal").onclick = () => $("modal").close();
 $("cancelModal").onclick = () => $("modal").close();
 
-// ========================================
-// BOOKINGS AND CONFLICT DETECTION
-// ========================================
+// =============================================
+// BOOKING CONFLICT DETECTION
+// =============================================
 
-function hasConflict(station, start, end, ignoreId = null) {
+function hasConflict(station, start, end, ignore = null) {
+
     return db.sessions.some(s => {
+
         if (
-            s.id === ignoreId ||
+            s.id === ignore ||
             s.station !== station ||
-            !["active", "reserved"].includes(s.status)
+            s.status === "cancelled"
         ) return false;
 
-        let existingEnd = s.duration
-            ? s.start + s.duration * MINUTE
-            : Infinity;
+        let existingEnd;
 
-        if (
-            s.status === "active" &&
-            existingEnd <= Date.now()
-        ) {
-            existingEnd = Infinity;
+        if (s.status === "completed") {
+            existingEnd = s.end;
         }
+
+        else if (["active","reserved"].includes(s.status)) {
+
+            existingEnd = plannedEnd(s);
+
+            if (
+                s.status === "active" &&
+                existingEnd <= Date.now()
+            ) {
+                existingEnd = Infinity;
+            }
+        }
+
+        else return false;
 
         return start < existingEnd && end > s.start;
     });
 }
 
+// =============================================
+// NEW BOOKING — MANUAL TIME SELECTION
+// =============================================
+
 function newBooking(selected = "") {
+
     const options = stations
         .filter(s => !db.maintenance.includes(s.id))
         .map(s => `
             <option value="${s.id}"
-                ${s.id === selected ? "selected" : ""}>
-                ${s.name} — ${money(stationRate(s))}/hr
+                ${selected === s.id ? "selected" : ""}>
+
+                ${s.name} — ${rateLabel(s)}
+
             </option>
         `).join("");
 
@@ -525,66 +690,100 @@ function newBooking(selected = "") {
     }
 
     openModal("New booking", `
+
         <label>Gaming station
-            <select name="station" required>${options}</select>
+            <select name="station" id="bookingStation" required>
+                ${options}
+            </select>
         </label>
 
         <label>Customer phone number
-            <input name="phone" id="bookingPhone"
-                type="tel" placeholder="Enter mobile number"
-                maxlength="16" required>
+            <input type="tel"
+                name="phone"
+                id="bookingPhone"
+                placeholder="Enter mobile number"
+                maxlength="16"
+                required>
         </label>
 
         <label>Customer name
-            <input name="name" id="bookingName"
+            <input name="name"
+                id="bookingName"
                 placeholder="Enter customer name"
-                maxlength="80" required>
+                maxlength="80"
+                required>
         </label>
 
         <div class="form-grid">
+
             <label>Number of players
-                <input type="number" name="players"
-                    min="1" max="20" value="2" required>
+                <input type="number"
+                    name="players"
+                    id="bookingPlayers"
+                    min="1" max="20"
+                    value="2" required>
             </label>
 
             <label>Booking type
-                <select name="mode" id="bookingMode">
-                    <option value="now">Start now</option>
+                <select name="mode">
+                    <option value="now">Start session</option>
                     <option value="future">Future reservation</option>
                 </select>
             </label>
 
             <label>Start date and time
-                <input type="datetime-local" name="start"
+                <input type="datetime-local"
+                    name="start"
                     id="bookingStart"
-                    value="${dateTimeInput(Date.now())}">
+                    value="${dateTimeInput(Date.now())}"
+                    required>
             </label>
 
-            <label>Duration
-                <select name="duration">
-                    <option value="30">30 minutes</option>
-                    <option value="60" selected>1 hour</option>
-                    <option value="90">1.5 hours</option>
-                    <option value="120">2 hours</option>
-                    <option value="180">3 hours</option>
-                    <option value="240">4 hours</option>
-                    <option value="0">Open-ended</option>
-                </select>
+            <label>End date and time
+                <input type="datetime-local"
+                    name="end"
+                    id="bookingEnd"
+                    value="${dateTimeInput(Date.now()+HOUR)}"
+                    required>
             </label>
 
-            <label>Advance payment (₹)
-                <input type="number" name="advance"
-                    value="0" min="0" step="0.01" required>
-            </label>
-
-            <label>Advance payment method
-                <select name="method">${paymentOptions()}</select>
-            </label>
         </div>
 
-        <small>Charges are calculated from actual playing time.</small>
+        <label style="display:flex;align-items:center;gap:10px;">
+            <input type="checkbox"
+                name="openEnded"
+                id="openEnded"
+                style="width:auto;margin:0;">
+            Open-ended session
+        </label>
+
+        <div class="price-preview">
+
+            <div class="bill-row">
+                <span>Hourly charge</span>
+                <span id="previewRate">₹0</span>
+            </div>
+
+            <div class="bill-row">
+                <span>Total duration</span>
+                <span id="previewDuration">0h 0m</span>
+            </div>
+
+            <div class="bill-row">
+                <span>Estimated bill</span>
+                <strong id="previewTotal">₹0</strong>
+            </div>
+
+        </div>
+
+        <small>
+            No advance payment. Final payment is collected
+            during checkout.
+        </small>
+
     `, "Confirm booking", data => {
-        const phone = data.phone.replace(/\D/g, "");
+
+        const phone = data.phone.replace(/\D/g,"");
         const name = data.name.trim();
 
         if (phone.length < 10 || phone.length > 15) {
@@ -597,132 +796,265 @@ function newBooking(selected = "") {
             return false;
         }
 
-        const duration = Number(data.duration);
-        const now = Date.now();
+        const station = getStation(data.station);
+        const players = Number(data.players);
+        const start = new Date(data.start).getTime();
 
-        const start = data.mode === "now"
-            ? now : new Date(data.start).getTime();
+        const openEnded = data.openEnded === "on";
 
-        if (!Number.isFinite(start)) {
-            notify("Choose a valid start time.");
-            return false;
-        }
-
-        if (data.mode === "future" && start <= now) {
-            notify("Choose a future date and time.");
-            return false;
-        }
-
-        if (data.mode === "future" && !duration) {
-            notify("Future reservations require a fixed duration.");
-            return false;
-        }
-
-        const end = duration
-            ? start + duration * MINUTE : Infinity;
+        const end = openEnded
+            ? Infinity
+            : new Date(data.end).getTime();
 
         if (
-            db.maintenance.includes(data.station) ||
-            (data.mode === "now" && activeSession(data.station)) ||
-            hasConflict(data.station, start, end)
+            !Number.isFinite(start) ||
+            (!openEnded && !Number.isFinite(end)) ||
+            end <= start
         ) {
-            notify("This station is unavailable for that time.");
+            notify("End time must be later than start time.");
             return false;
         }
 
-        const station = getStation(data.station);
+        if (
+            station.type === "ps" &&
+            (players < 1 || players > 4)
+        ) {
+            notify("Choose between 1 and 4 PS players.");
+            return false;
+        }
 
-        const session = {
+        if (data.mode === "future" && start <= Date.now()) {
+            notify("Select a future start time.");
+            return false;
+        }
+
+        if (data.mode === "future" && openEnded) {
+            notify("Future bookings require an end time.");
+            return false;
+        }
+
+        if (data.mode === "now" && start > Date.now()) {
+            notify("Use future reservation for a future start time.");
+            return false;
+        }
+
+        if (
+            db.maintenance.includes(station.id) ||
+            (data.mode === "now" && activeSession(station.id)) ||
+            hasConflict(station.id,start,end)
+        ) {
+            notify("This station already has an overlapping booking.");
+            return false;
+        }
+
+        const duration = openEnded
+            ? 0
+            : (end - start) / MINUTE;
+
+        // POOL: fixed rate per table.
+        // PS: Rs.100 multiplied by number of players.
+
+        const rate = station.type === "pool"
+            ? db.settings.poolRate
+            : 100 * players;
+
+        db.sessions.push({
+
             id: uid(),
             station: station.id,
+
             name,
             phone,
-            players: Number(data.players),
+            players,
+
             start,
             duration,
-            rate: stationRate(station),
-            status: data.mode === "now" ? "active" : "reserved",
+            rate,
+
+            status: data.mode === "now"
+                ? "active"
+                : "reserved",
+
             extras: [],
             payments: [],
+
             total: 0,
-            created: now
-        };
+            created: Date.now()
+        });
 
-        addPayment(session, Number(data.advance), data.method);
-
-        db.sessions.push(session);
         save();
-        notify("Booking created successfully.");
+        notify("Booking created successfully!");
+
     });
 
-    $("bookingStart").disabled = true;
+    // Live calculation inside booking form
 
-    $("bookingMode").onchange = e => {
-        $("bookingStart").disabled = e.target.value === "now";
-        $("bookingStart").required = e.target.value === "future";
-    };
+    function updatePreview() {
+
+        const station = getStation(
+            $("bookingStation").value
+        );
+
+        const playersInput = $("bookingPlayers");
+
+        playersInput.max = station.type === "ps" ? 4 : 20;
+
+        if (Number(playersInput.value) > Number(playersInput.max)) {
+            playersInput.value = playersInput.max;
+        }
+
+        const players = Number(playersInput.value) || 1;
+
+        const rate = station.type === "pool"
+            ? db.settings.poolRate
+            : 100 * players;
+
+        const start = new Date(
+            $("bookingStart").value
+        ).getTime();
+
+        const end = new Date(
+            $("bookingEnd").value
+        ).getTime();
+
+        const open = $("openEnded").checked;
+
+        $("bookingEnd").disabled = open;
+        $("bookingEnd").required = !open;
+
+        const minutes = Math.max(
+            0,
+            Math.ceil((end-start)/MINUTE) || 0
+        );
+
+        $("previewRate").textContent = money(rate);
+
+        $("previewDuration").textContent = open
+            ? "Open-ended"
+            : minutesText(minutes);
+
+        $("previewTotal").textContent = open
+            ? "Pay at checkout"
+            : money(rate * minutes / 60);
+    }
+
+    [
+        "bookingStation",
+        "bookingPlayers",
+        "bookingStart",
+        "bookingEnd",
+        "openEnded"
+    ].forEach(id => {
+
+        $(id).addEventListener("input", updatePreview);
+        $(id).addEventListener("change", updatePreview);
+
+    });
+
+    // Automatically recognise returning customers.
 
     $("bookingPhone").oninput = e => {
-        const phone = e.target.value.replace(/\D/g, "");
 
-        const previous = db.sessions
-            .slice().reverse()
+        const phone = e.target.value.replace(/\D/g,"");
+
+        const previous = db.sessions.slice().reverse()
             .find(s => s.phone === phone);
 
         if (previous) {
             $("bookingName").value = previous.name;
         }
     };
+
+    updatePreview();
 }
 
+// =============================================
+// START RESERVED SESSION
+// =============================================
+
 function startReservation(id) {
+
     const s = getSession(id);
 
     if (!s || s.status !== "reserved") return;
 
-    if (
-        activeSession(s.station) ||
-        db.maintenance.includes(s.station) ||
-        hasConflict(
-            s.station,
-            Date.now(),
-            Date.now() + s.duration * MINUTE,
-            s.id
-        )
-    ) {
-        return notify("The station is currently unavailable.");
-    }
+    openModal("Start reserved session", `
 
-    if (Date.now() < s.start) {
-        if (!confirm("Start this reservation ahead of schedule?")) {
-            return;
+        <div class="bill-summary">
+            <strong>${esc(s.name)}</strong>
+            <p>${getStation(s.station).name}</p>
+            <small>Original booking: ${formatDate(s.start)}</small>
+        </div>
+
+        <label>Actual start time
+            <input type="datetime-local"
+                name="start"
+                value="${dateTimeInput(Date.now())}"
+                required>
+        </label>
+
+        <label>Planned end time
+            <input type="datetime-local"
+                name="end"
+                value="${dateTimeInput(Date.now()+s.duration*MINUTE)}"
+                required>
+        </label>
+
+    `, "Start session", data => {
+
+        const start = new Date(data.start).getTime();
+        const end = new Date(data.end).getTime();
+
+        if (
+            !Number.isFinite(start) ||
+            !Number.isFinite(end) ||
+            start > Date.now() ||
+            end <= start
+        ) {
+            notify("Select valid start and end times.");
+            return false;
         }
-    }
 
-    s.reservedStart = s.start;
-    s.start = Date.now();
-    s.status = "active";
+        if (
+            activeSession(s.station) ||
+            db.maintenance.includes(s.station) ||
+            hasConflict(s.station,start,end,s.id)
+        ) {
+            notify("Station is unavailable for the selected time.");
+            return false;
+        }
 
-    save();
-    render();
-    notify("Gaming session started.");
+        s.reservedStart = s.start;
+        s.start = start;
+        s.duration = (end-start)/MINUTE;
+        s.status = "active";
+
+        alerted.delete(s.id);
+
+        save();
+        notify("Session started!");
+
+    });
 }
 
 function cancelReservation(id) {
+
     const s = getSession(id);
 
     if (!s || s.status !== "reserved") return;
 
-    const advance = paidAmount(s);
+    const paid = paidAmount(s);
 
-    const message = advance > 0
-        ? `Cancel and confirm refund of ${money(advance)} to customer?`
-        : "Cancel this reservation?";
+    if (!confirm(
+        paid > 0
+            ? `Cancel and confirm refund of ${money(paid)}?`
+            : "Cancel this reservation?"
+    )) return;
 
-    if (!confirm(message)) return;
+    // Preserves compatibility with old booking records.
 
-    if (advance > 0) {
-        addPayment(s, -advance, "Refund");
+    if (paid > 0) {
+        addPayment(s,-paid,"Refund");
     }
 
     s.status = "cancelled";
@@ -730,106 +1062,135 @@ function cancelReservation(id) {
 
     save();
     render();
+
     notify("Reservation cancelled.");
 }
 
-// ========================================
-// TIMERS, EXTENSION AND SNACKS
-// ========================================
-
-function estimateBill(s, end = Date.now()) {
-    const minutes = Math.max(
-        1, Math.ceil((end - s.start) / MINUTE)
-    );
-
-    const gaming = round(minutes / 60 * s.rate);
-    const extras = extrasTotal(s);
-
-    return {
-        minutes,
-        gaming,
-        extras,
-        total: round(gaming + extras)
-    };
-}
+// =============================================
+// MANUAL SESSION EXTENSION
+// =============================================
 
 function extendSession(id) {
+
     const s = getSession(id);
 
     if (!s || s.status !== "active") return;
 
-    openModal("Extend playing time", `
-        <label>Additional playing time
-            <select name="extra">
-                <option value="15">15 minutes</option>
-                <option value="30">30 minutes</option>
-                <option value="60">1 hour</option>
-                <option value="120">2 hours</option>
-            </select>
+    const previousEnd = s.duration
+        ? plannedEnd(s)
+        : Date.now();
+
+    const newEnd = Math.max(previousEnd,Date.now()) + 30*MINUTE;
+
+    openModal("Extend session", `
+
+        <div class="bill-summary">
+            <strong>${esc(s.name)}</strong>
+            <p>${getStation(s.station).name}</p>
+            <small>Started: ${formatDate(s.start)}</small>
+        </div>
+
+        <label>Select new ending time
+            <input type="datetime-local"
+                name="end"
+                value="${dateTimeInput(newEnd)}"
+                required>
         </label>
-        <small>The next reservation will be checked automatically.</small>
-    `, "Extend session", data => {
-        const elapsed = Math.ceil((Date.now() - s.start) / MINUTE);
 
-        const newDuration =
-            Math.max(s.duration, elapsed) + Number(data.extra);
+        <small>
+            The system checks for overlapping reservations.
+        </small>
 
-        if (hasConflict(
-            s.station,
-            s.start,
-            s.start + newDuration * MINUTE,
-            s.id
-        )) {
-            notify("Extension conflicts with another reservation.");
+    `, "Update end time", data => {
+
+        const end = new Date(data.end).getTime();
+
+        if (
+            !Number.isFinite(end) ||
+            end <= s.start ||
+            end <= Date.now()
+        ) {
+            notify("Choose a valid future ending time.");
             return false;
         }
 
-        s.duration = newDuration;
+        if (hasConflict(s.station,s.start,end,s.id)) {
+            notify("New ending time conflicts with another booking.");
+            return false;
+        }
+
+        s.duration = (end-s.start)/MINUTE;
+
         alerted.delete(s.id);
 
         save();
-        notify("Session extended.");
+        notify("Session timing updated.");
+
     });
 }
 
+// =============================================
+// SNACKS AND DRINKS
+// =============================================
+
 function addExtras(id) {
+
     const s = getSession(id);
 
     if (!s || s.status !== "active") return;
 
     openModal("Add snacks or drinks", `
+
         <div class="bill-summary">
+
             ${s.extras.length ? s.extras.map(item => `
+
                 <div class="bill-row">
                     <span>${esc(item.name)} × ${item.qty}</span>
-                    <strong>${money(item.price * item.qty)}</strong>
+                    <strong>${money(item.price*item.qty)}</strong>
                 </div>
-            `).join("") : "<small>No additional items yet.</small>"}
+
+            `).join("") : "<small>No extra items added.</small>"}
 
             <div class="bill-row bill-total">
                 <span>Extras total</span>
-                <span>${money(extrasTotal(s))}</span>
+                <strong>${money(extrasTotal(s))}</strong>
             </div>
+
         </div>
 
         <label>Item name
-            <input name="item" placeholder="Pepsi, chips, water..."
-                required maxlength="80">
+            <input name="item"
+                placeholder="Pepsi, chips, water..."
+                maxlength="80"
+                required>
         </label>
 
         <div class="form-grid">
+
             <label>Price per item (₹)
-                <input name="price" type="number"
-                    min="0" step="0.01" required>
+                <input type="number"
+                    name="price"
+                    min="0" step="0.01"
+                    required>
             </label>
 
             <label>Quantity
-                <input name="qty" type="number"
-                    min="1" max="100" value="1" required>
+                <input type="number"
+                    name="qty"
+                    value="1"
+                    min="1" max="100"
+                    required>
             </label>
+
         </div>
+
     `, "Add to bill", data => {
-        if (!data.item.trim()) return false;
+
+        if (!data.item.trim()) {
+            notify("Enter an item name.");
+            return false;
+        }
 
         s.extras.push({
             name: data.item.trim(),
@@ -838,32 +1199,143 @@ function addExtras(id) {
         });
 
         save();
-        notify("Item added to customer bill.");
+        notify("Item added to bill!");
+
     });
 }
 
-// ========================================
-// CHECKOUT AND PAYMENT
-// ========================================
+// =============================================
+// CHECKOUT — MANUAL END TIME
+// =============================================
 
 function checkout(id) {
+
     const s = getSession(id);
 
     if (!s || s.status !== "active") return;
 
-    const end = Date.now();
-    const bill = estimateBill(s, end);
-    const advance = paidAmount(s);
-    const balance = round(bill.total - advance);
-
     openModal("Session checkout", `
-        <p><strong>${esc(s.name)}</strong></p>
-        <small>${esc(getStation(s.station).name)}</small>
 
         <div class="bill-summary">
+
+            <strong>${esc(s.name)}</strong>
+
+            <p>
+                ${getStation(s.station).name}
+                · ${s.players} player(s)
+            </p>
+
+            <small>
+                Start time: ${formatDate(s.start)}
+            </small>
+
+        </div>
+
+        <label>Actual ending date and time
+            <input type="datetime-local"
+                name="end"
+                id="checkoutEnd"
+                step="1"
+                value="${dateTimeInput(Date.now(),true)}"
+                required>
+        </label>
+
+        <div class="bill-summary" id="checkoutBill"></div>
+
+        <label>Payment method
+            <select name="method" id="checkoutMethod">
+                ${paymentOptions()}
+                <option value="Pending">Pay later</option>
+            </select>
+        </label>
+
+    `, "Complete checkout", data => {
+
+        const end = new Date(data.end).getTime();
+
+        if (
+            !Number.isFinite(end) ||
+            end < Math.floor(s.start/1000)*1000 ||
+            end > Date.now()
+        ) {
+            notify("Choose a valid actual ending time.");
+            return false;
+        }
+
+        const actualEnd = Math.max(end,s.start);
+
+        const bill = estimateBill(s,actualEnd);
+
+        const balance = round(
+            bill.total-paidAmount(s)
+        );
+
+        if (balance < 0) {
+
+            if (data.method === "Pending") {
+                notify("Select a refund method.");
+                return false;
+            }
+
+            if (!confirm(
+                `Confirm refund of ${money(-balance)}?`
+            )) return false;
+
+            addPayment(s,balance,"Refund - "+data.method);
+        }
+
+        else if (data.method !== "Pending") {
+            addPayment(s,balance,data.method);
+        }
+
+        s.end = actualEnd;
+        s.minutes = bill.minutes;
+        s.gaming = bill.gaming;
+        s.total = bill.total;
+        s.status = "completed";
+
+        save();
+        notify("Checkout completed successfully!");
+
+    });
+
+    function updateCheckoutBill() {
+
+        const end = new Date(
+            $("checkoutEnd").value
+        ).getTime();
+
+        if (
+            !Number.isFinite(end) ||
+            end < Math.floor(s.start/1000)*1000 ||
+            end > Date.now()
+        ) {
+
+            $("checkoutBill").innerHTML = `
+                <small style="color:var(--red)">
+                    Select a valid ending time.
+                </small>`;
+
+            $("modalSubmit").disabled = true;
+            return;
+        }
+
+        $("modalSubmit").disabled = false;
+
+        const bill = estimateBill(s,Math.max(end,s.start));
+        const paid = paidAmount(s);
+        const balance = round(bill.total-paid);
+
+        $("checkoutBill").innerHTML = `
+
             <div class="bill-row">
                 <span>Playing duration</span>
-                <strong>${bill.minutes} minutes</strong>
+                <strong>${minutesText(bill.minutes)}</strong>
+            </div>
+
+            <div class="bill-row">
+                <span>Effective hourly rate</span>
+                <strong>${money(s.rate)}</strong>
             </div>
 
             <div class="bill-row">
@@ -876,111 +1348,105 @@ function checkout(id) {
                 <strong>${money(bill.extras)}</strong>
             </div>
 
-            <div class="bill-row">
-                <span>Total bill</span>
-                <strong>${money(bill.total)}</strong>
-            </div>
+            ${paid > 0 ? `
 
-            <div class="bill-row">
-                <span>Advance received</span>
-                <strong>${money(advance)}</strong>
-            </div>
+                <div class="bill-row">
+                    <span>Previously paid</span>
+                    <strong>${money(paid)}</strong>
+                </div>
+
+            ` : ""}
 
             <div class="bill-row bill-total">
-                <span>${balance < 0 ? "Refund due" : "Amount payable"}</span>
-                <span>${money(Math.abs(balance))}</span>
+                <span>${balance < 0 ? "Refund due" : "Total payable"}</span>
+                <strong>${money(Math.abs(balance))}</strong>
             </div>
-        </div>
+        `;
+    }
 
-        <label>Payment method
-            <select name="method">
-                ${paymentOptions()}
-                ${balance > 0
-                    ? '<option value="Pending">Pay later</option>'
-                    : ""}
-            </select>
-        </label>
+    $("checkoutEnd").oninput = updateCheckoutBill;
+    $("checkoutEnd").onchange = updateCheckoutBill;
 
-        <small>
-            Billing stops at ${esc(formatDate(end))} if checkout is confirmed.
-        </small>
-    `, "Complete checkout", data => {
-        if (balance < 0) {
-            if (!confirm(`Confirm refund of ${money(-balance)}?`)) {
-                return false;
-            }
-
-            addPayment(s, balance, "Refund - " + data.method);
-        } else if (data.method !== "Pending") {
-            addPayment(s, balance, data.method);
-        }
-
-        s.end = end;
-        s.minutes = bill.minutes;
-        s.gaming = bill.gaming;
-        s.total = bill.total;
-        s.status = "completed";
-
-        save();
-        notify("Session completed successfully.");
-    });
+    updateCheckoutBill();
 }
 
+$("modal").addEventListener("close", () => {
+    $("modalSubmit").disabled = false;
+});
+
+// =============================================
+// COLLECT PENDING PAYMENTS
+// =============================================
+
 function collectPayment(id) {
+
     const s = getSession(id);
 
     if (!s || dueAmount(s) <= 0) return;
 
     const due = dueAmount(s);
 
-    openModal("Collect outstanding payment", `
+    openModal("Collect payment", `
+
         <div class="bill-summary">
             <div class="bill-row bill-total">
-                <span>Outstanding</span>
-                <span>${money(due)}</span>
+                <span>Outstanding amount</span>
+                <strong>${money(due)}</strong>
             </div>
         </div>
 
         <label>Amount received (₹)
-            <input type="number" name="amount"
-                min="0.01" max="${due}" step="0.01"
-                value="${due}" required>
+            <input type="number"
+                name="amount"
+                min="0.01"
+                max="${due}"
+                step="0.01"
+                value="${due}"
+                required>
         </label>
 
         <label>Payment method
-            <select name="method">${paymentOptions()}</select>
+            <select name="method">
+                ${paymentOptions()}
+            </select>
         </label>
+
     `, "Record payment", data => {
+
         const amount = Number(data.amount);
 
         if (amount <= 0 || amount > due) return false;
 
-        addPayment(s, amount, data.method);
+        addPayment(s,amount,data.method);
 
         save();
-        notify("Payment recorded.");
+        notify("Payment recorded!");
+
     });
 }
 
-// ========================================
-// BOOKINGS AND HISTORY TABLES
-// ========================================
+// =============================================
+// BOOKING AND HISTORY TABLES
+// =============================================
 
 function sessionTable(sessions) {
+
     if (!sessions.length) {
-        return `<div class="empty">
-            No bookings to display yet.
-        </div>`;
+        return `<div class="empty">No bookings yet.</div>`;
     }
 
     return `
         <div class="table-wrap">
+
             <table>
+
                 <thead>
                     <tr>
                         <th>Customer</th>
                         <th>Station</th>
+                        <th>Players</th>
                         <th>Start time</th>
+                        <th>End time</th>
                         <th>Amount</th>
                         <th>Status</th>
                         <th>Actions</th>
@@ -988,27 +1454,34 @@ function sessionTable(sessions) {
                 </thead>
 
                 <tbody>
+
                     ${sessions.map(s => {
+
                         let controls = "";
 
                         if (s.status === "reserved") {
                             controls =
-                                button("Start", "start", s.id) +
-                                button("Cancel", "cancel", s.id, "danger");
+                                button("Start","start",s.id) +
+                                button("Cancel","cancel",s.id,"danger");
                         }
 
                         if (s.status === "active") {
                             controls =
-                                button("Checkout", "checkout", s.id) +
-                                button("+ Time", "extend", s.id) +
-                                button("+ Snacks", "extras", s.id);
+                                button("Checkout","checkout",s.id) +
+                                button("+ Time","extend",s.id) +
+                                button("+ Snacks","extras",s.id);
                         }
 
                         if (s.status === "completed") {
-                            controls = button("Receipt", "receipt", s.id);
+
+                            controls = button(
+                                "Receipt","receipt",s.id
+                            );
 
                             if (dueAmount(s) > 0) {
-                                controls += button("Collect", "collect", s.id);
+                                controls += button(
+                                    "Collect","collect",s.id
+                                );
                             }
                         }
 
@@ -1016,462 +1489,712 @@ function sessionTable(sessions) {
                             ? s.total
                             : s.status === "active"
                                 ? estimateBill(s).total
-                                : paidAmount(s);
+                                : s.status === "reserved" && s.duration
+                                    ? round(s.rate*s.duration/60)
+                                    : 0;
+
+                        const end = s.end
+                            ? formatDate(s.end)
+                            : s.duration
+                                ? formatDate(plannedEnd(s))
+                                : "Open-ended";
 
                         return `
+
                             <tr data-search="${esc(
-                                (s.name + " " + s.phone + " "
-                                + getStation(s.station).name).toLowerCase()
+                                (s.name+" "+s.phone+" "+
+                                getStation(s.station).name)
+                                .toLowerCase()
                             )}">
+
                                 <td>
                                     <strong>${esc(s.name)}</strong>
                                     <small>${esc(s.phone)}</small>
                                 </td>
+
                                 <td>${getStation(s.station).name}</td>
+
+                                <td>${s.players}</td>
+
                                 <td>${formatDate(s.start)}</td>
+
+                                <td>${end}</td>
+
                                 <td>
                                     ${money(amount)}
-                                    ${dueAmount(s) > 0
-                                        ? `<small>Due: ${money(dueAmount(s))}</small>`
-                                        : ""}
+
+                                    ${dueAmount(s)>0 ? `
+                                        <small>
+                                            Due: ${money(dueAmount(s))}
+                                        </small>
+                                    ` : ""}
                                 </td>
+
                                 <td>${badge(s.status)}</td>
-                                <td><div class="actions">${controls}</div></td>
-                            </tr>`;
+
+                                <td>
+                                    <div class="actions">
+                                        ${controls}
+                                    </div>
+                                </td>
+
+                            </tr>
+
+                        `;
+
                     }).join("")}
+
                 </tbody>
+
             </table>
-        </div>`;
+
+        </div>
+    `;
 }
 
 function bookingsPage() {
-    const sessions = db.sessions.filter(
-        s => ["active", "reserved"].includes(s.status)
-    ).sort((a,b) => a.start - b.start);
+
+    const sessions = db.sessions.filter(s =>
+        ["active","reserved"].includes(s.status)
+    ).sort((a,b) => a.start-b.start);
 
     return `
+
         <div class="panel">
+
             <div class="toolbar">
+
                 <input id="searchInput"
                     placeholder="Search customer or station...">
-                ${button("+ New booking", "new", "", "primary")}
+
+                ${button("+ New booking","new","","primary")}
+
             </div>
 
             ${sessionTable(sessions)}
-        </div>`;
+
+        </div>
+    `;
 }
 
 function historyPage() {
-    const sessions = db.sessions.filter(
-        s => ["completed", "cancelled"].includes(s.status)
-    ).sort((a,b) => b.start - a.start);
+
+    const sessions = db.sessions.filter(s =>
+        ["completed","cancelled"].includes(s.status)
+    ).sort((a,b) => b.start-a.start);
 
     return `
+
         <div class="panel">
+
             <div class="toolbar">
+
                 <input id="searchInput"
                     placeholder="Search booking history...">
-                ${button("Export CSV", "export")}
+
+                ${button("Export CSV","export")}
+
             </div>
 
             ${sessionTable(sessions)}
-        </div>`;
+
+        </div>
+    `;
 }
 
-// ========================================
-// CUSTOMER MANAGEMENT
-// ========================================
+// =============================================
+// CUSTOMER RECORDS
+// =============================================
 
 function customerRecords() {
+
     const customers = new Map();
 
     db.sessions.slice().sort(
-        (a,b) => a.created - b.created
+        (a,b) => a.created-b.created
     ).forEach(s => {
+
         if (!customers.has(s.phone)) {
-            customers.set(s.phone, {
-                phone: s.phone,
+
+            customers.set(s.phone,{
+
                 name: s.name,
+                phone: s.phone,
                 visits: 0,
                 spent: 0,
-                due: 0,
-                last: s.start
+                due: 0
+
             });
         }
 
         const c = customers.get(s.phone);
 
         c.name = s.name;
-        c.visits += ["active", "completed"].includes(s.status) ? 1 : 0;
+
+        if (["active","completed"].includes(s.status)) {
+            c.visits++;
+        }
+
         c.spent += paidAmount(s);
         c.due += dueAmount(s);
 
-        if (s.status !== "reserved") {
-            c.last = Math.max(c.last, s.start);
-        }
     });
 
     return [...customers.values()].sort(
-        (a,b) => b.spent - a.spent
+        (a,b) => b.spent-a.spent
     );
 }
 
 function customersPage() {
+
     const customers = customerRecords();
 
     return `
+
         <div class="metrics">
-            ${metric("Total customers", customers.length, "Unique phone numbers")}
+
+            ${metric("Total customers",
+                customers.length,"Registered customers")}
+
             ${metric("Repeat customers",
-                customers.filter(c => c.visits > 1).length, "Returning players")}
+                customers.filter(c=>c.visits>1).length,
+                "Returning players")}
+
             ${metric("Outstanding payments",
-                money(totalOutstanding()), "Across all customers")}
+                money(outstanding()),"Pending collections")}
+
         </div>
 
         <div class="panel">
+
             <div class="toolbar">
                 <input id="searchInput"
                     placeholder="Search name or phone number...">
             </div>
 
             ${customers.length ? `
+
                 <div class="table-wrap">
+
                     <table>
+
                         <thead>
                             <tr>
-                                <th>Customer</th>
+                                <th>Name</th>
                                 <th>Phone</th>
                                 <th>Visits</th>
-                                <th>Total paid</th>
+                                <th>Total spent</th>
                                 <th>Outstanding</th>
-                                <th>Details</th>
+                                <th>History</th>
                             </tr>
                         </thead>
+
                         <tbody>
-                            ${customers.map(c => `
+
+                            ${customers.map(c=>`
+
                                 <tr data-search="${esc(
-                                    (c.name + " " + c.phone).toLowerCase()
+                                    (c.name+" "+c.phone).toLowerCase()
                                 )}">
-                                    <td><strong>${esc(c.name)}</strong></td>
+
+                                    <td>${esc(c.name)}</td>
                                     <td>${esc(c.phone)}</td>
                                     <td>${c.visits}</td>
-                                    <td class="green">${money(c.spent)}</td>
+
+                                    <td class="green">
+                                        ${money(c.spent)}
+                                    </td>
+
                                     <td>${money(c.due)}</td>
-                                    <td>${button("View", "customer", c.phone)}</td>
+
+                                    <td>
+                                        ${button("View","customer",c.phone)}
+                                    </td>
+
                                 </tr>
+
                             `).join("")}
+
                         </tbody>
+
                     </table>
+
                 </div>
-            ` : '<div class="empty">No customers registered yet.</div>'}
-        </div>`;
+
+            ` : '<div class="empty">No customers yet.</div>'}
+
+        </div>
+    `;
 }
 
 function viewCustomer(phone) {
-    const sessions = db.sessions
-        .filter(s => s.phone === phone)
-        .sort((a,b) => b.start - a.start);
 
-    openModal("Customer visit history", `
+    const sessions = db.sessions.filter(
+        s => s.phone === phone
+    ).sort((a,b)=>b.start-a.start);
+
+    if (!sessions.length) return;
+
+    openModal("Customer history",`
+
         <div class="bill-summary">
             <strong>${esc(sessions[0].name)}</strong>
             <p>${esc(phone)}</p>
         </div>
 
-        ${sessions.map(s => `
+        ${sessions.map(s=>`
+
             <div class="bill-summary">
+
                 <div class="bill-row">
                     <strong>${getStation(s.station).name}</strong>
                     ${badge(s.status)}
                 </div>
+
                 <small>${formatDate(s.start)}</small>
+
+                <div class="bill-row">
+                    <span>Players</span>
+                    <strong>${s.players}</strong>
+                </div>
+
                 <div class="bill-row">
                     <span>Amount paid</span>
                     <strong>${money(paidAmount(s))}</strong>
                 </div>
+
             </div>
+
         `).join("")}
-    `, "Done", () => true);
+
+    `,"Done",()=>true);
 }
 
-// ========================================
-// REVENUE ANALYTICS
-// ========================================
+// =============================================
+// ANALYTICS AND CHARTS
+// =============================================
 
-function revenueChart(from, to) {
+function revenueChart(from,to) {
+
     const buckets = [];
-    const monthly = to - from > 45 * 24 * HOUR;
+    const monthly = to-from > 45*24*HOUR;
 
     let cursor = new Date(from);
 
     while (cursor.getTime() < to) {
+
         const next = new Date(cursor);
 
         if (monthly) {
             next.setDate(1);
-            next.setMonth(next.getMonth() + 1);
+            next.setMonth(next.getMonth()+1);
         } else {
-            next.setDate(next.getDate() + 1);
+            next.setDate(next.getDate()+1);
         }
 
-        const end = Math.min(next.getTime(), to);
-        const pool = revenue(cursor.getTime(), end, "pool");
-        const ps = revenue(cursor.getTime(), end, "ps");
+        const end = Math.min(next.getTime(),to);
 
         buckets.push({
-            label: cursor.toLocaleDateString("en-IN",
-                monthly ? {month: "short", year: "2-digit"}
-                    : {day: "numeric", month: "short"}),
-            pool,
-            ps
+
+            label: cursor.toLocaleDateString(
+                "en-IN",
+                monthly
+                    ? {month:"short",year:"2-digit"}
+                    : {day:"numeric",month:"short"}
+            ),
+
+            pool: revenue(cursor.getTime(),end,"pool"),
+            ps: revenue(cursor.getTime(),end,"ps")
+
         });
 
         cursor = next;
     }
 
-    const max = Math.max(1, ...buckets.map(
-        b => Math.max(0, b.pool) + Math.max(0, b.ps)
-    ));
+    const max = Math.max(
+        1,...buckets.map(b=>
+            Math.max(0,b.pool)+Math.max(0,b.ps)
+        )
+    );
 
     return `
+
         <div class="legend">
             <span><i style="background:var(--accent)"></i>Pool</span>
             <span><i style="background:var(--blue)"></i>PlayStation</span>
         </div>
 
         <div class="chart">
-            ${buckets.map(b => `
-                <div class="chart-item"
-                    title="${esc(b.label + ": " + money(b.pool + b.ps))}">
-                    <small>${money(b.pool + b.ps)}</small>
+
+            ${buckets.map(b=>`
+
+                <div class="chart-item">
+
+                    <small>${money(b.pool+b.ps)}</small>
+
                     <div class="bar-stack">
+
                         <div class="bar-ps"
-                            style="height:${Math.max(0, b.ps) / max * 150}px">
+                            style="height:${Math.max(0,b.ps)/max*160}px">
                         </div>
+
                         <div class="bar-pool"
-                            style="height:${Math.max(0, b.pool) / max * 150}px">
+                            style="height:${Math.max(0,b.pool)/max*160}px">
                         </div>
+
                     </div>
+
                     <small>${esc(b.label)}</small>
+
                 </div>
+
             `).join("")}
+
         </div>
 
-        <small>
-            Values include recorded refunds. Bars display positive net revenue.
-        </small>`;
+        <small>Bars show positive net collections.</small>
+    `;
 }
 
 function analyticsPage() {
-    const [from, to] = periodRange(reportPeriod);
-    const pool = revenue(from, to, "pool");
-    const ps = revenue(from, to, "ps");
 
-    const performance = stations.map(station => ({
+    const [from,to] = periodRange(reportPeriod);
+
+    const pool = revenue(from,to,"pool");
+    const ps = revenue(from,to,"ps");
+
+    const performance = stations.map(station=>({
+
         ...station,
-        total: paymentRecords()
-            .filter(p =>
-                p.station === station.id &&
-                p.date >= from && p.date < to
-            ).reduce((sum,p) => sum + p.amount, 0),
-        sessions: db.sessions.filter(s =>
-            s.station === station.id &&
-            s.start >= from && s.start < to &&
-            ["active", "completed"].includes(s.status)
-        ).length
-    })).sort((a,b) => b.total - a.total);
+
+        count: db.sessions.filter(s=>
+            s.station===station.id &&
+            s.start>=from &&
+            s.start<to &&
+            ["active","completed"].includes(s.status)
+        ).length,
+
+        total: paymentRecords().filter(p=>
+            p.station===station.id &&
+            p.date>=from &&
+            p.date<to
+        ).reduce((sum,p)=>sum+p.amount,0)
+
+    })).sort((a,b)=>b.total-a.total);
 
     return `
+
         <div class="metrics">
-            ${metric("Today", money(periodRevenue("day")), "Today's collections", true)}
-            ${metric("Last 7 days", money(periodRevenue("week")), "Rolling weekly revenue")}
-            ${metric("This month", money(periodRevenue("month")), "Calendar month")}
-            ${metric("This year", money(periodRevenue("year")), "Calendar year")}
+
+            ${metric("Today",
+                money(periodRevenue("day")),"Today's revenue",true)}
+
+            ${metric("Last 7 days",
+                money(periodRevenue("week")),"Weekly revenue")}
+
+            ${metric("This month",
+                money(periodRevenue("month")),"Monthly revenue")}
+
+            ${metric("This year",
+                money(periodRevenue("year")),"Annual revenue")}
+
         </div>
 
         <div class="panel">
+
             <div class="toolbar">
+
                 <h2>Revenue overview</h2>
 
                 <select id="reportPeriod">
+
                     ${[
                         ["day","Today"],
                         ["week","Last 7 days"],
                         ["month","This month"],
                         ["year","This year"],
                         ["custom","Custom dates"]
-                    ].map(([value,label]) => `
-                        <option value="${value}"
-                            ${reportPeriod === value ? "selected" : ""}>
-                            ${label}
+                    ].map(([v,l])=>`
+
+                        <option value="${v}"
+                            ${reportPeriod===v?"selected":""}>
+                            ${l}
                         </option>
+
                     `).join("")}
+
                 </select>
+
             </div>
 
-            ${reportPeriod === "custom" ? `
+            ${reportPeriod==="custom" ? `
+
                 <div class="form-grid">
+
                     <label>From
-                        <input type="date" id="customFrom"
-                            value="${esc(customFrom || dateKey(from))}">
+                        <input type="date"
+                            id="customFrom"
+                            value="${esc(customFrom||dateKey(from))}">
                     </label>
+
                     <label>To
-                        <input type="date" id="customTo"
-                            value="${esc(customTo || dateKey(to - 1))}">
+                        <input type="date"
+                            id="customTo"
+                            value="${esc(customTo||dateKey(to-1))}">
                     </label>
+
                 </div>
-                ${button("Apply dates", "applyDates")}
-            ` : ""}
+
+                ${button("Apply dates","applyDates")}
+
+                <br><br>
+
+            `:""}
 
             <div class="metrics">
-                ${metric("Selected revenue", money(pool + ps), "Net payments", true)}
-                ${metric("Pool revenue", money(pool), "All pool tables")}
-                ${metric("PlayStation revenue", money(ps), "All consoles")}
-                ${metric("Unpaid balance", money(totalOutstanding()), "All-time outstanding")}
+
+                ${metric("Selected revenue",
+                    money(pool+ps),"Net collections",true)}
+
+                ${metric("Pool revenue",
+                    money(pool),"All pool tables")}
+
+                ${metric("PS revenue",
+                    money(ps),"All PlayStations")}
+
+                ${metric("Outstanding",
+                    money(outstanding()),"All pending payments")}
+
             </div>
 
-            ${revenueChart(from, to)}
+            ${revenueChart(from,to)}
+
         </div>
 
         <div class="panel">
+
             <h2>Station performance</h2>
 
             <div class="table-wrap">
+
                 <table>
+
                     <thead>
                         <tr>
                             <th>Station</th>
-                            <th>Sessions started</th>
-                            <th>Revenue collected</th>
+                            <th>Sessions</th>
+                            <th>Revenue</th>
                         </tr>
                     </thead>
+
                     <tbody>
-                        ${performance.map(s => `
+
+                        ${performance.map(s=>`
+
                             <tr>
                                 <td>${s.name}</td>
-                                <td>${s.sessions}</td>
+                                <td>${s.count}</td>
                                 <td class="green">${money(s.total)}</td>
                             </tr>
+
                         `).join("")}
+
                     </tbody>
+
                 </table>
+
             </div>
+
         </div>
 
         <div class="panel">
+
             <h2>Payment breakdown</h2>
 
-            ${["Cash","UPI","Card"].map(method => `
+            ${["Cash","UPI","Card"].map(method=>`
+
                 <div class="bill-row">
+
                     <span>${method}</span>
+
                     <strong>${money(paymentRecords()
-                        .filter(p =>
-                            p.method === method &&
-                            p.date >= from && p.date < to
+                        .filter(p=>
+                            p.method===method &&
+                            p.date>=from &&
+                            p.date<to
                         )
-                        .reduce((sum,p) => sum + p.amount, 0)
+                        .reduce((sum,p)=>sum+p.amount,0)
                     )}</strong>
+
                 </div>
+
             `).join("")}
 
             <div class="bill-row">
+
                 <span>Refunds</span>
+
                 <strong>${money(paymentRecords()
-                    .filter(p =>
-                        p.amount < 0 &&
-                        p.date >= from && p.date < to
+                    .filter(p=>
+                        p.amount<0 &&
+                        p.date>=from &&
+                        p.date<to
                     )
-                    .reduce((sum,p) => sum + p.amount, 0)
+                    .reduce((sum,p)=>sum+p.amount,0)
                 )}</strong>
+
             </div>
 
             <div class="bill-row bill-total">
                 <span>Net collections</span>
-                <span>${money(pool + ps)}</span>
+                <strong>${money(pool+ps)}</strong>
             </div>
 
-            ${button("Export revenue report", "exportRevenue", "", "primary")}
-        </div>`;
+            ${button("Export revenue report","exportRevenue","","primary")}
+
+        </div>
+    `;
 }
 
-// ========================================
-// SETTINGS AND MAINTENANCE
-// ========================================
+// =============================================
+// SETTINGS
+// =============================================
 
 function settingsPage() {
+
     return `
+
         <div class="panel">
-            <h2>Café settings</h2>
+
+            <h2>Cafe settings</h2>
 
             <form id="settingsForm">
-                <label>Gaming café name
-                    <input name="name" maxlength="50"
-                        value="${esc(db.settings.name)}" required>
+
+                <label>Gaming cafe name
+                    <input name="name"
+                        value="${esc(db.settings.name)}"
+                        maxlength="50"
+                        required>
                 </label>
 
                 <div class="form-grid">
-                    <label>Pool hourly rate (₹)
-                        <input name="poolRate" type="number"
-                            min="0" step="0.01"
-                            value="${db.settings.poolRate}" required>
+
+                    <label>Pool rate per table/hour (₹)
+                        <input type="number"
+                            name="poolRate"
+                            value="${db.settings.poolRate}"
+                            min="0"
+                            step="0.01"
+                            required>
                     </label>
 
-                    <label>PlayStation hourly rate (₹)
-                        <input name="psRate" type="number"
-                            min="0" step="0.01"
-                            value="${db.settings.psRate}" required>
+                    <label>PlayStation rate per player/hour (₹)
+                        <input value="100" readonly>
                     </label>
+
                 </div>
 
                 <button class="primary" type="submit">
                     Save settings
                 </button>
+
             </form>
+
         </div>
 
         <div class="panel">
+
+            <h2>Pricing policy</h2>
+
+            <div class="bill-row">
+                <span>Pool table</span>
+                <strong>${money(db.settings.poolRate)}/hour</strong>
+            </div>
+
+            <div class="bill-row">
+                <span>PS — 1 player</span>
+                <strong>₹100/hour</strong>
+            </div>
+
+            <div class="bill-row">
+                <span>PS — 2 players</span>
+                <strong>₹200/hour</strong>
+            </div>
+
+            <div class="bill-row">
+                <span>PS — 3 players</span>
+                <strong>₹300/hour</strong>
+            </div>
+
+            <div class="bill-row">
+                <span>PS — 4 players</span>
+                <strong>₹400/hour</strong>
+            </div>
+
+            <div class="bill-row">
+                <span>Advance payment</span>
+                <strong class="green">Not required</strong>
+            </div>
+
+        </div>
+
+        <div class="panel">
+
             <h2>Station management</h2>
 
-            ${stations.map(s => `
+            ${stations.map(s=>`
+
                 <div class="bill-row">
+
                     <span>${s.name}</span>
+
                     ${button(
                         db.maintenance.includes(s.id)
-                            ? "Enable station" : "Maintenance mode",
-                        "maintenance", s.id
+                            ?"Enable station"
+                            :"Maintenance mode",
+                        "maintenance",s.id
                     )}
+
                 </div>
+
             `).join("")}
+
         </div>
 
         <div class="panel">
+
             <h2>Data management</h2>
-            <p>Your records are stored in this browser.</p>
+
+            <p>
+                Records are stored locally in this browser.
+                Download backups regularly.
+            </p>
 
             <br>
 
             <div class="actions">
-                ${button("Export booking CSV", "export")}
-                ${button("Download full backup", "backup")}
-                ${button("Clear all records", "reset", "", "danger")}
+
+                ${button("Export bookings","export")}
+
+                ${button("Download backup","backup")}
+
+                ${button("Clear all records","reset","","danger")}
+
             </div>
 
-            <br>
-            <small>
-                Download regular backups. Clearing browser storage
-                can permanently remove locally saved records.
-            </small>
-        </div>`;
+        </div>
+    `;
 }
 
 function toggleMaintenance(id) {
+
     if (db.maintenance.includes(id)) {
-        db.maintenance = db.maintenance.filter(x => x !== id);
+
+        db.maintenance = db.maintenance.filter(x=>x!==id);
+
     } else {
-        if (
-            activeSession(id) ||
-            pendingReservations(id).length
-        ) {
+
+        if (activeSession(id) || reservations(id).length) {
             return notify("Complete or cancel existing bookings first.");
         }
 
@@ -1480,66 +2203,94 @@ function toggleMaintenance(id) {
 
     save();
     render();
+
     notify("Station status updated.");
 }
 
-// ========================================
+// =============================================
 // PRINTABLE RECEIPT
-// ========================================
+// =============================================
 
 function printReceipt(id) {
+
     const s = getSession(id);
 
-    if (!s || s.status !== "completed") return;
+    if (!s || s.status!=="completed") return;
 
-    const receipt = window.open("", "_blank", "width=460,height=700");
+    const w = window.open(
+        "","_blank","width=460,height=700"
+    );
 
-    if (!receipt) {
-        return notify("Allow pop-ups to print the receipt.");
+    if (!w) {
+        return notify("Allow pop-ups to print receipts.");
     }
 
-    receipt.document.write(`
+    w.document.write(`
+
         <!DOCTYPE html>
         <html>
+
         <head>
-            <title>PLAYHQ Receipt</title>
+
+            <title>Receipt - ${esc(db.settings.name)}</title>
+
             <style>
                 body {
-                    font-family: monospace;
-                    max-width: 360px;
-                    margin: 25px auto;
-                    padding: 15px;
-                    font-size: 13px;
+                    font-family:monospace;
+                    max-width:360px;
+                    margin:25px auto;
+                    padding:15px;
+                    font-size:13px;
                 }
-                h1, .center { text-align: center; }
-                hr { border: 0; border-top: 1px dashed #555; }
+
+                h1,.center {
+                    text-align:center;
+                }
+
+                hr {
+                    border:0;
+                    border-top:1px dashed #555;
+                }
+
                 .line {
-                    display: flex;
-                    justify-content: space-between;
-                    gap: 10px;
-                    margin: 10px 0;
+                    display:flex;
+                    justify-content:space-between;
+                    gap:10px;
+                    margin:10px 0;
                 }
+
                 button {
-                    width: 100%;
-                    padding: 12px;
-                    cursor: pointer;
+                    width:100%;
+                    padding:12px;
+                    cursor:pointer;
                 }
+
                 @media print {
-                    button { display: none; }
+                    button {display:none}
                 }
             </style>
+
         </head>
+
         <body>
+
             <h1>${esc(db.settings.name)}</h1>
-            <p class="center">GAMING CAFÉ RECEIPT</p>
+
+            <p class="center">GAMING CAFE RECEIPT</p>
+
             <hr>
 
             <p>Receipt: ${esc(s.id.toUpperCase())}</p>
-            <p>Date: ${formatDate(s.end)}</p>
             <p>Customer: ${esc(s.name)}</p>
             <p>Phone: ${esc(s.phone)}</p>
             <p>Station: ${getStation(s.station).name}</p>
-            <p>Duration: ${s.minutes} minutes</p>
+            <p>Players: ${s.players}</p>
+
+            <hr>
+
+            <p>Start: ${formatDate(s.start)}</p>
+            <p>End: ${formatDate(s.end)}</p>
+            <p>Duration: ${minutesText(s.minutes)}</p>
             <p>Hourly rate: ${money(s.rate)}</p>
 
             <hr>
@@ -1549,11 +2300,13 @@ function printReceipt(id) {
                 <span>${money(s.gaming)}</span>
             </div>
 
-            ${s.extras.map(item => `
+            ${s.extras.map(item=>`
+
                 <div class="line">
                     <span>${esc(item.name)} × ${item.qty}</span>
-                    <span>${money(item.price * item.qty)}</span>
+                    <span>${money(item.price*item.qty)}</span>
                 </div>
+
             `).join("")}
 
             <hr>
@@ -1564,7 +2317,7 @@ function printReceipt(id) {
             </div>
 
             <div class="line">
-                <span>Paid</span>
+                <span>Amount paid</span>
                 <span>${money(paidAmount(s))}</span>
             </div>
 
@@ -1574,25 +2327,34 @@ function printReceipt(id) {
             </div>
 
             <p class="center">
-                ${dueAmount(s) > 0 ? "PAYMENT PENDING" : "PAID"}
+                ${dueAmount(s)>0?"PAYMENT PENDING":"PAID"}
             </p>
 
             <hr>
-            <p class="center">Thank you for playing!</p>
-            <button onclick="window.print()">Print receipt / Save PDF</button>
-        </body>
-        </html>`);
 
-    receipt.document.close();
+            <p class="center">Thank you for playing!</p>
+
+            <button onclick="window.print()">
+                Print receipt / Save PDF
+            </button>
+
+        </body>
+        </html>
+    `);
+
+    w.document.close();
 }
 
-// ========================================
-// EXPORT CSV AND BACKUP
-// ========================================
+// =============================================
+// EXPORT AND BACKUP
+// =============================================
 
-function downloadFile(content, filename, type) {
-    const blob = new Blob([content], { type });
+function downloadFile(content,filename,type) {
+
+    const blob = new Blob([content],{type});
+
     const url = URL.createObjectURL(blob);
+
     const a = document.createElement("a");
 
     a.href = url;
@@ -1602,28 +2364,31 @@ function downloadFile(content, filename, type) {
     a.click();
     a.remove();
 
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
 function csvCell(value) {
-    let text = String(value ?? "");
 
-    // Prevent spreadsheet formula injection.
-    if (typeof value === "string" &&
-        /^\s*[=+\-@]/.test(text)) {
-        text = "'" + text;
+    let text = String(value??"");
+
+    if (
+        typeof value==="string" &&
+        /^[\s]*[=+\-@]/.test(text)
+    ) {
+        text="'"+text;
     }
 
-    return '"' + text.replace(/"/g, '""') + '"';
+    return '"'+text.replace(/"/g,'""')+'"';
 }
 
-function exportCSV(rows, filename) {
+function exportCSV(rows,filename) {
+
     const content = rows.map(
-        row => row.map(csvCell).join(",")
+        row=>row.map(csvCell).join(",")
     ).join("\r\n");
 
     downloadFile(
-        "\uFEFF" + content,
+        "\uFEFF"+content,
         filename,
         "text/csv;charset=utf-8;"
     );
@@ -1632,81 +2397,110 @@ function exportCSV(rows, filename) {
 }
 
 function exportBookings() {
+
     const rows = [[
-        "Booking ID", "Customer", "Phone", "Station",
-        "Start", "End", "Status", "Hourly Rate",
-        "Total Bill", "Amount Paid", "Balance Due"
+
+        "Booking ID","Customer","Phone","Station",
+        "Players","Start","Planned End","Actual End",
+        "Duration Minutes","Status","Hourly Rate",
+        "Gaming Charges","Snacks","Total","Paid","Due"
+
     ]];
 
-    db.sessions.forEach(s => rows.push([
+    db.sessions.forEach(s=>rows.push([
+
         s.id,
         s.name,
         s.phone,
         getStation(s.station).name,
+        s.players,
         formatDate(s.start),
-        s.end ? formatDate(s.end) : "",
+        s.duration?formatDate(plannedEnd(s)):"",
+        s.end?formatDate(s.end):"",
+        s.minutes??s.duration,
         s.status,
         s.rate,
+        s.gaming??"",
+        extrasTotal(s),
         s.total,
         paidAmount(s),
         dueAmount(s)
+
     ]));
 
-    exportCSV(rows, `PLAYHQ-bookings-${dateKey(Date.now())}.csv`);
+    exportCSV(
+        rows,
+        `PLAYHQ-bookings-${dateKey(Date.now())}.csv`
+    );
 }
 
 function exportRevenue() {
+
     const [from,to] = periodRange(reportPeriod);
 
-    const rows = [["Date", "Station", "Method", "Amount"]];
+    const rows = [["Date","Station","Payment method","Amount"]];
 
-    paymentRecords().filter(p =>
-        p.date >= from && p.date < to
-    ).forEach(p => rows.push([
+    paymentRecords().filter(p=>
+        p.date>=from && p.date<to
+    ).forEach(p=>rows.push([
+
         formatDate(p.date),
         getStation(p.station).name,
         p.method,
         p.amount
+
     ]));
 
-    exportCSV(rows, `PLAYHQ-revenue-${dateKey(Date.now())}.csv`);
+    exportCSV(
+        rows,
+        `PLAYHQ-revenue-${dateKey(Date.now())}.csv`
+    );
 }
 
 function backupData() {
+
     downloadFile(
-        JSON.stringify(db, null, 2),
+        JSON.stringify(db,null,2),
         `PLAYHQ-backup-${dateKey(Date.now())}.json`,
         "application/json"
     );
 
-    notify("Full data backup downloaded.");
+    notify("Backup downloaded.");
 }
 
-// ========================================
+// =============================================
 // PAGE RENDERING
-// ========================================
+// =============================================
 
 const pages = {
+
     dashboard,
-    bookings: bookingsPage,
-    history: historyPage,
-    customers: customersPage,
-    analytics: analyticsPage,
-    settings: settingsPage
+    bookings:bookingsPage,
+    history:historyPage,
+    customers:customersPage,
+    analytics:analyticsPage,
+    settings:settingsPage
+
 };
 
 function render() {
+
     $("pageTitle").textContent =
-        currentPage.charAt(0).toUpperCase() + currentPage.slice(1);
+        currentPage.charAt(0).toUpperCase()
+        + currentPage.slice(1);
 
     $("brandName").textContent = db.settings.name;
 
-    document.title = db.settings.name + " | Gaming Café Manager";
+    document.title = db.settings.name
+        + " | Gaming Cafe Manager";
 
-    document.querySelectorAll(".nav").forEach(nav => {
+    document.querySelectorAll(".nav").forEach(nav=>{
+
         nav.classList.toggle(
-            "active", nav.dataset.page === currentPage
+            "active",
+            nav.dataset.page===currentPage
         );
+
     });
 
     $("app").innerHTML = pages[currentPage]();
@@ -1714,12 +2508,17 @@ function render() {
     const search = $("searchInput");
 
     if (search) {
-        search.oninput = () => {
+
+        search.oninput = ()=>{
+
             const value = search.value.toLowerCase().trim();
 
             document.querySelectorAll("tr[data-search]")
-                .forEach(row => {
-                    row.hidden = !row.dataset.search.includes(value);
+                .forEach(row=>{
+
+                    row.hidden =
+                        !row.dataset.search.includes(value);
+
                 });
         };
     }
@@ -1727,49 +2526,61 @@ function render() {
     const period = $("reportPeriod");
 
     if (period) {
-        period.onchange = () => {
+
+        period.onchange = ()=>{
+
             reportPeriod = period.value;
             render();
+
         };
     }
 
-    const settingsForm = $("settingsForm");
+    const form = $("settingsForm");
 
-    if (settingsForm) {
-        settingsForm.onsubmit = e => {
+    if (form) {
+
+        form.onsubmit = e=>{
+
             e.preventDefault();
 
             const data = Object.fromEntries(
-                new FormData(settingsForm)
+                new FormData(form)
             );
 
             if (!data.name.trim()) return;
 
             db.settings = {
-                name: data.name.trim(),
-                poolRate: Number(data.poolRate),
-                psRate: Number(data.psRate)
+
+                name:data.name.trim(),
+                poolRate:Number(data.poolRate),
+                psRate:100
+
             };
 
             save();
             render();
-            notify("Settings saved successfully.");
+
+            notify("Settings saved.");
+
         };
     }
 
     updateTimers();
 }
 
-// ========================================
-// GLOBAL EVENT HANDLING
-// ========================================
+// =============================================
+// GLOBAL BUTTON EVENTS
+// =============================================
 
-document.addEventListener("click", e => {
+document.addEventListener("click",e=>{
+
     const nav = e.target.closest("[data-page]");
 
     if (nav) {
+
         currentPage = nav.dataset.page;
         render();
+
         return;
     }
 
@@ -1777,145 +2588,191 @@ document.addEventListener("click", e => {
 
     if (!target) return;
 
-    const { action, id } = target.dataset;
+    const {action,id} = target.dataset;
 
     const actions = {
-        new: () => newBooking(id),
-        start: () => startReservation(id),
-        cancel: () => cancelReservation(id),
-        checkout: () => checkout(id),
-        extend: () => extendSession(id),
-        extras: () => addExtras(id),
-        collect: () => collectPayment(id),
-        customer: () => viewCustomer(id),
-        maintenance: () => toggleMaintenance(id),
-        receipt: () => printReceipt(id),
-        export: exportBookings,
-        exportRevenue,
-        backup: backupData,
 
-        applyDates: () => {
+        new:()=>newBooking(id),
+        start:()=>startReservation(id),
+        cancel:()=>cancelReservation(id),
+        checkout:()=>checkout(id),
+        extend:()=>extendSession(id),
+        extras:()=>addExtras(id),
+        collect:()=>collectPayment(id),
+        customer:()=>viewCustomer(id),
+        maintenance:()=>toggleMaintenance(id),
+        receipt:()=>printReceipt(id),
+
+        export:exportBookings,
+        exportRevenue,
+        backup:backupData,
+
+        applyDates:()=>{
+
             const from = $("customFrom").value;
             const to = $("customTo").value;
 
             if (
-                !from || !to || from > to ||
-                new Date(to) - new Date(from) > 3660 * 24 * HOUR
+                !from || !to || from>to ||
+                new Date(to)-new Date(from)>3660*24*HOUR
             ) {
-                return notify("Choose a valid date range of up to 10 years.");
+                return notify("Choose a valid date range.");
             }
 
             customFrom = from;
             customTo = to;
+
             render();
         },
 
-        reset: () => {
+        reset:()=>{
+
             if (
-                confirm("Permanently delete all booking and customer records?") &&
+                confirm("Permanently delete all booking records?") &&
                 confirm("This cannot be undone. Continue?")
             ) {
+
                 db.sessions = [];
+
                 save();
                 render();
-                notify("All booking records cleared.");
+
+                notify("All records cleared.");
             }
         }
+
     };
 
     actions[action]?.();
+
 });
 
-// ========================================
-// REAL-TIME CLOCK AND SESSION TIMERS
-// ========================================
+// =============================================
+// LIVE TIMERS AND ALERTS
+// =============================================
 
 function updateTimers() {
+
     const now = Date.now();
 
     $("clockTime").textContent =
-        new Date(now).toLocaleTimeString("en-IN", {
-            hour: "2-digit",
-            minute: "2-digit",
-            second: "2-digit"
+        new Date(now).toLocaleTimeString("en-IN",{
+
+            hour:"2-digit",
+            minute:"2-digit",
+            second:"2-digit",
+            hour12:true
+
         });
 
     $("clockDate").textContent =
-        new Date(now).toLocaleDateString("en-IN", {
-            weekday: "short",
-            day: "numeric",
-            month: "short",
-            year: "numeric"
+        new Date(now).toLocaleDateString("en-IN",{
+
+            weekday:"short",
+            day:"numeric",
+            month:"short",
+            year:"numeric"
+
         });
 
-    document.querySelectorAll("[data-timer]").forEach(el => {
-        const s = getSession(el.dataset.timer);
+    document.querySelectorAll("[data-timer]")
+        .forEach(el=>{
 
-        if (s) {
-            el.textContent = durationText(now - s.start);
-        }
-    });
+            const s = getSession(el.dataset.timer);
 
-    document.querySelectorAll("[data-livebill]").forEach(el => {
-        const s = getSession(el.dataset.livebill);
-
-        if (s) {
-            el.textContent = money(estimateBill(s).total);
-        }
-    });
-
-    document.querySelectorAll("[data-remaining]").forEach(el => {
-        const s = getSession(el.dataset.remaining);
-
-        if (!s) return;
-
-        if (!s.duration) {
-            el.textContent = "Open-ended session";
-            return;
-        }
-
-        const remaining = s.start + s.duration * MINUTE - now;
-
-        el.textContent = remaining > 0
-            ? "Remaining: " + durationText(remaining)
-            : "Time up · Overtime " + durationText(-remaining);
-
-        el.style.color = remaining <= 0 ? "var(--red)" : "";
-    });
-
-    db.sessions.forEach(s => {
-        if (
-            s.status === "active" &&
-            s.duration > 0 &&
-            now >= s.start + s.duration * MINUTE &&
-            !alerted.has(s.id)
-        ) {
-            alerted.add(s.id);
-
-            notify(
-                getStation(s.station).name +
-                ": Session time is up!"
-            );
-        }
-
-        if (
-            s.status === "reserved" &&
-            now >= s.start &&
-            !alerted.has(s.id)
-        ) {
-            alerted.add(s.id);
-
-            if (currentPage === "dashboard" && !$("modal").open) {
-                render();
+            if (s) {
+                el.textContent = durationText(now-s.start);
             }
 
+        });
+
+    document.querySelectorAll("[data-livebill]")
+        .forEach(el=>{
+
+            const s = getSession(el.dataset.livebill);
+
+            if (s) {
+                el.textContent = money(estimateBill(s,now).total);
+            }
+
+        });
+
+    document.querySelectorAll("[data-remaining]")
+        .forEach(el=>{
+
+            const s = getSession(el.dataset.remaining);
+
+            if (!s) return;
+
+            if (!s.duration) {
+
+                el.textContent = "Open-ended session";
+                return;
+            }
+
+            const remaining = plannedEnd(s)-now;
+
+            el.textContent = remaining>0
+
+                ? "Remaining: "+durationText(remaining)
+
+                : "Time up · Overtime "+durationText(-remaining);
+
+            el.style.color = remaining<=0
+                ?"var(--red)"
+                :"var(--muted)";
+
+        });
+
+    let refreshDashboard = false;
+
+    db.sessions.forEach(s=>{
+
+        if (
+            s.status==="active" &&
+            s.duration &&
+            now>=plannedEnd(s) &&
+            !alerted.has(s.id)
+        ) {
+
+            alerted.add(s.id);
+
             notify(
-                getStation(s.station).name +
-                ": Reservation is due."
+                getStation(s.station).name
+                + ": Session time is up!"
             );
         }
+
+        if (
+            s.status==="reserved" &&
+            now>=s.start &&
+            !alerted.has(s.id)
+        ) {
+
+            alerted.add(s.id);
+            refreshDashboard = true;
+
+            notify(
+                getStation(s.station).name
+                + ": Reservation is due!"
+            );
+        }
+
     });
+
+    if (
+        refreshDashboard &&
+        currentPage==="dashboard" &&
+        !$("modal").open
+    ) {
+        render();
+    }
 }
 
+// =============================================
+// INITIALISE APPLICATION
+// =============================================
+
 render();
-setInterval(updateTimers, 1000);
+
+setInterval(updateTimers,1000);
