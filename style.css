@@ -24,6 +24,7 @@ body {
     font-size: 14px;
     line-height: 1.6;
     min-height: 100vh;
+    color-scheme: dark;
 }
 
 button, input, select {
@@ -51,6 +52,10 @@ button:focus-visible {
 
 small {
     color: var(--muted);
+}
+
+[hidden] {
+    display: none !important;
 }
 
 /* SIDEBAR */
@@ -318,6 +323,7 @@ small {
     display: flex;
     align-items: center;
     justify-content: space-between;
+    gap: 10px;
     margin: 24px 0 14px;
 }
 
@@ -516,6 +522,7 @@ tbody tr:hover {
 
 input, select {
     width: 100%;
+    min-width: 0;
     background: #0c1118;
     border: 1px solid var(--border);
     color: var(--text);
@@ -556,6 +563,34 @@ label input, label select {
     gap: 0 14px;
 }
 
+.check-label {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+
+.check-label input {
+    width: auto;
+    margin: 0;
+    accent-color: var(--accent);
+}
+
+.phone-feedback {
+    display: flex;
+    justify-content: space-between;
+    margin: -8px 0 14px;
+    font-size: 11px;
+    color: var(--muted);
+}
+
+.valid {
+    color: var(--accent);
+}
+
+.error {
+    color: var(--red);
+}
+
 /* BILLING */
 
 .bill-summary {
@@ -592,7 +627,7 @@ label input, label select {
 
 .price-preview strong {
     color: var(--accent);
-    font-size: 23px;
+    font-size: 22px;
 }
 
 /* ANALYTICS */
@@ -657,8 +692,8 @@ label input, label select {
 /* POPUP */
 
 dialog {
-    width: min(530px, 94vw);
-    max-height: 90vh;
+    width: min(550px, 94vw);
+    max-height: 92vh;
     overflow-y: auto;
     margin: auto;
     padding: 24px;
@@ -718,11 +753,27 @@ dialog::backdrop {
     transform: translateY(0);
 }
 
+#modalError {
+    color: var(--red);
+    font-size: 12px;
+    margin-top: 12px;
+}
+
 footer {
     color: var(--muted);
     font-size: 11px;
     text-align: center;
     margin-top: 35px;
+}
+
+::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+}
+
+::-webkit-scrollbar-thumb {
+    background: #39434e;
+    border-radius: 10px;
 }
 
 /* RESPONSIVE DESIGN */
@@ -810,5 +861,14 @@ footer {
 
     .panel {
         padding: 15px;
+    }
+
+    dialog {
+        padding: 18px;
+    }
+
+    .topbar .primary {
+        font-size: 12px;
+        padding: 10px;
     }
 }
